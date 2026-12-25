@@ -1,17 +1,19 @@
-"""Internal API used ONLY by sockets/server.py (the data plane).
+"""Routes used only by sockets/server.py.
 
-Protected by the X-Switch-Secret header (SWITCH_SHARED_SECRET in .env), not by user cookies.
-server.py never touches PostgreSQL directly: every policy decision comes from here.
+They are protected with the X-Switch-Secret header instead of a login cookie.
+server.py never connects to the database itself, it asks these routes instead.
 """
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import atomic, get_db
 from ..deps import require_switch
-from ..models import PacketLog, PortPermission, SwitchPort, User, Vlan
+from ..models import PacketLog, PortPermission, PortSession, SwitchPort, User, Vlan
 from ..responses import ok
-from ..schemas import SwitchAuthorizeIn, SwitchLogBatch, SwitchRouteCheckIn
+from ..schemas import SwitchAuthorizeIn, SwitchLogBatch, SwitchRouteCheckIn, SwitchStatusIn
 from ..security import key_fingerprint
 
 router = APIRouter(prefix="/switch", tags=["internal: switch data plane"], dependencies=[Depends(require_switch)])
@@ -41,7 +43,7 @@ def topology(db: Session = Depends(get_db)):
 
 @router.post("/authorize")
 def authorize(body: SwitchAuthorizeIn, db: Session = Depends(get_db)):
-    """Is this port access key valid right now? Called on ATTACH and re-checked every few seconds."""
+    """Checks if a port key is valid. server.py calls this when a host connects, and again every few seconds."""
     perm = db.scalar(select(PortPermission).where(
         PortPermission.key_hash == key_fingerprint(body.port_key),
         PortPermission.revoked_at.is_(None),
@@ -72,7 +74,7 @@ def authorize(body: SwitchAuthorizeIn, db: Session = Depends(get_db)):
 
 @router.post("/route-check")
 def route_check(body: SwitchRouteCheckIn, db: Session = Depends(get_db)):
-    """May this user's traffic be routed (L3) into dst_vlan through the gateway of dst_port?"""
+    """Checks if this user may send traffic to another VLAN through this port's gateway."""
     src = db.get(Vlan, body.src_vlan)
     dst = db.get(Vlan, body.dst_vlan)
     port = db.scalar(select(SwitchPort).where(SwitchPort.port_number == body.dst_port_number))
@@ -109,3 +111,13 @@ def write_logs(body: SwitchLogBatch, db: Session = Depends(get_db)):
     db.add_all(PacketLog(**e.model_dump()) for e in body.entries)
     db.commit()
     return ok({"stored": len(body.entries)}, 201)
+
+
+@router.put("/status")
+def update_status(body: SwitchStatusIn, db: Session = Depends(get_db)):
+    """server.py sends the full list of plugged in hosts, and we replace the old list with it."""
+    now = datetime.now(timezone.utc)
+    with atomic(db):
+        db.execute(delete(PortSession))
+        db.add_all(PortSession(**s.model_dump(), last_seen=now) for s in body.sessions)
+    return ok({"connected": len(body.sessions)})

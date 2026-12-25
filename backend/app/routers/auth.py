@@ -1,4 +1,5 @@
-"""Register / login / logout / me / change password. JWT lives in an HttpOnly cookie, never localStorage."""
+"""Register, login, logout, me and change password.
+The JWT is kept in an HttpOnly cookie, not in localStorage."""
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -16,7 +17,7 @@ from ..serializers import user_out
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# A real hash of a random string, so a login for an unknown email takes as long as a wrong password.
+# Used when the email doesn't exist, so a wrong email takes the same time as a wrong password
 _DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password-1")
 
 

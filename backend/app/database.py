@@ -1,4 +1,4 @@
-"""SQLAlchemy engine/session. The backend talks to PostgreSQL over TCP on 127.0.0.1:5432."""
+"""Database connection setup. The backend connects to PostgreSQL on 127.0.0.1:5432."""
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, text
@@ -28,10 +28,9 @@ def get_db():
 
 @contextmanager
 def atomic(db):
-    """One all-or-nothing database transaction.
+    """Runs a group of database changes as one transaction.
 
-    Everything inside the block is COMMITted together; if any line raises, the whole
-    transaction is ROLLed BACK and the database looks exactly as it did before.
+    If everything works it commits. If anything fails it rolls back, so nothing is half saved.
     """
     try:
         yield db

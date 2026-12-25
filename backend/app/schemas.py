@@ -1,4 +1,4 @@
-"""Pydantic models = server-side input validation. Any failure becomes HTTP 400 (see responses.py)."""
+"""Pydantic models that check the input. If the input is wrong, the API returns 400."""
 import ipaddress
 import re
 from typing import Literal
@@ -29,7 +29,7 @@ def _check_password(value: str) -> str:
     return value
 
 
-# ---------- auth ----------
+# Auth
 class RegisterIn(_In):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr
@@ -74,7 +74,7 @@ class RoleIn(_In):
     role: Literal["user", "admin"]
 
 
-# ---------- VLANs ----------
+# VLANs
 class VlanIn(_In):
     vlan_id: int = Field(ge=1, le=4094)
     name: str = Field(min_length=1, max_length=50)
@@ -105,7 +105,7 @@ class VlanPatch(_In):
     routing_enabled: bool | None = None
 
 
-# ---------- switch ports ----------
+# Switch ports
 class PortCreate(_In):
     port_number: int = Field(ge=1, le=48)
     name: str = Field(min_length=1, max_length=60)
@@ -141,7 +141,7 @@ class PortPatch(_In):
     shutdown: bool | None = None
 
 
-# ---------- access requests ----------
+# Access requests
 class AccessRequestIn(_In):
     port_id: int = Field(ge=1)
     request_type: Literal["ACCESS", "TRUNK", "GATEWAY"]
@@ -164,7 +164,7 @@ class DecisionIn(_In):
     note: str | None = Field(default=None, max_length=500)
 
 
-# ---------- internal: server.py -> API ----------
+# Internal: server.py -> API
 class SwitchAuthorizeIn(_In):
     port_key: str = Field(min_length=10, max_length=100)
 
@@ -195,3 +195,15 @@ class SwitchLogEntry(_In):
 
 class SwitchLogBatch(_In):
     entries: list[SwitchLogEntry] = Field(min_length=1, max_length=500)
+
+
+class SwitchSession(_In):
+    port_number: int = Field(ge=1, le=48)
+    user_id: int
+    client_addr: str = Field(max_length=64)
+    locality: Literal["LOCAL", "REMOTE"]
+    mac: str = Field(max_length=17)
+
+
+class SwitchStatusIn(_In):
+    sessions: list[SwitchSession] = Field(max_length=48)

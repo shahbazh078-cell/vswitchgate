@@ -1,12 +1,13 @@
-"""PostgreSQL schema (SQLAlchemy ORM).
+"""Database tables (SQLAlchemy models).
 
-users                 accounts; password = bcrypt hash, phone = Fernet ciphertext
-vlans                 VLAN id, subnet and its gateway (SVI) address
-switch_ports          virtual switch ports: owner, ACCESS/TRUNK mode, access VLAN, gateway on/off
-port_allowed_vlans    which VLANs a TRUNK port may carry (many-to-many)
-access_requests       "please let me use your port / trunk / gateway"
-port_permissions      the ACL: approved grants + Fernet-encrypted port access keys
-packet_logs           every attach / forward / route / drop decision made by server.py
+users               user accounts (bcrypt password, encrypted phone)
+vlans               VLAN number, subnet and gateway
+switch_ports        switch ports with an owner and ACCESS/TRUNK mode
+port_allowed_vlans  VLANs allowed on a trunk port
+access_requests     requests to use someone else's port
+port_permissions    approved access, with encrypted port keys
+packet_logs         what server.py did with each frame
+port_sessions       hosts that are plugged in right now
 """
 from datetime import datetime
 
@@ -39,7 +40,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(100))
     phone_encrypted: Mapped[str | None] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(10), default="user", server_default="user")
-    # bumped on password change so every older JWT stops working
+    # goes up by 1 when the password changes, so older JWTs stop working
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -128,7 +129,7 @@ class AccessRequest(Base):
 
 
 class PortPermission(Base):
-    """One row of the port ACL. ACCESS/TRUNK grants carry a port access key; GATEWAY grants do not."""
+    """One approved permission on a port. ACCESS and TRUNK get a port key, GATEWAY does not."""
     __tablename__ = "port_permissions"
     __table_args__ = (
         CheckConstraint(_in("permission_type", REQUEST_TYPES), name="ck_perm_type"),
@@ -143,10 +144,10 @@ class PortPermission(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     permission_type: Mapped[str] = mapped_column(String(7))
     vlans: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
-    # Fernet ciphertext of the key (shown only to the key holder) ...
+    # the port key, encrypted with Fernet (only the key holder can see it)
     key_encrypted: Mapped[str | None] = mapped_column(Text)
-    # ... and SHA-256 of the key, so server.py can look a presented key up.
-    # (Fernet output is randomised, so you cannot search by ciphertext.)
+    # SHA-256 of the key, so server.py can find the key it was given.
+    # We can't search by the Fernet text because it is different every time.
     key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     request_id: Mapped[int | None] = mapped_column(ForeignKey("access_requests.id", ondelete="SET NULL"))
     granted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -159,7 +160,8 @@ class PortPermission(Base):
 
 
 class PacketLog(Base):
-    """Written by server.py through the internal API. Port numbers are copied (not FKs) so logs outlive ports."""
+    """A log line sent by server.py. We save port numbers instead of foreign keys,
+    so the logs stay even if a port is deleted."""
     __tablename__ = "packet_logs"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -178,3 +180,17 @@ class PacketLog(Base):
     src_ip: Mapped[str | None] = mapped_column(String(45))
     dst_ip: Mapped[str | None] = mapped_column(String(45))
     payload_bytes: Mapped[int | None] = mapped_column(Integer)
+
+
+class PortSession(Base):
+    """Hosts that are plugged in right now. server.py updates this every few seconds."""
+    __tablename__ = "port_sessions"
+
+    port_number: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    client_addr: Mapped[str] = mapped_column(String(64))
+    locality: Mapped[str] = mapped_column(String(6))
+    mac: Mapped[str] = mapped_column(String(17))
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User | None] = relationship()

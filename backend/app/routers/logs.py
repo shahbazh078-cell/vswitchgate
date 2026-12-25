@@ -1,4 +1,4 @@
-"""Packet / attach logs written by server.py. Admin sees all; a user sees traffic of their hosts and ports."""
+"""Packet logs from server.py. Admin sees all logs, a user sees only their own hosts and ports."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session

@@ -1,4 +1,4 @@
-"""Shared helpers for server.py and client.py. Standard library only."""
+"""Small helpers used by both server.py and client.py. Only uses the standard library."""
 import json
 import os
 import socket
@@ -10,7 +10,7 @@ MTU = 1500                    # payload limit, like Ethernet
 
 
 def load_env(path: Path | None = None) -> None:
-    """Tiny .env reader (KEY=VALUE lines) so the socket programs need nothing installed.
+    """Reads KEY=VALUE lines from .env, so the socket programs don't need python-dotenv.
     Real environment variables win over the file."""
     path = path or Path(__file__).resolve().parents[1] / ".env"
     if not path.exists():
@@ -24,8 +24,8 @@ def load_env(path: Path | None = None) -> None:
 
 
 def detect_lan_ip() -> str | None:
-    """The IP this PC uses to reach the network. A UDP connect() sends no packet;
-    it only makes the OS pick the outgoing interface."""
+    """Finds this PC's LAN / Wi-Fi IP. connect() on a UDP socket doesn't send anything,
+    it only makes the OS choose which network card to use."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
@@ -50,7 +50,8 @@ def own_ips(extra: str | None = None) -> set[str]:
 
 
 class LineReader:
-    """Reads '\n'-terminated lines from a TCP socket (TCP is a byte stream, not messages)."""
+    """Reads one line at a time from a TCP socket. TCP is just a stream of bytes,
+    so we keep reading until we find a newline."""
 
     def __init__(self, sock: socket.socket):
         self.sock = sock

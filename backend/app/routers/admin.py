@@ -1,4 +1,4 @@
-"""Admin-only routes. A normal user gets 403 here; a logged-out caller gets 401."""
+"""Routes only the admin can use. A normal user gets 403, and someone not logged in gets 401."""
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 @router.get("/users")
 def list_users(_=Depends(require_admin), db: Session = Depends(get_db)):
-    """Rows come out of PostgreSQL with the phone encrypted; it is decrypted here for the admin."""
+    """Phone numbers are encrypted in the database. We decrypt them here for the admin."""
     return ok([user_out(u) for u in db.scalars(select(User).order_by(User.id))])
 
 

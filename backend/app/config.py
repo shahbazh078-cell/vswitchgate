@@ -1,10 +1,10 @@
-"""Settings loaded from .env with python-dotenv. Nothing secret lives in code."""
+"""Reads settings from the .env file. Secrets are kept in .env, not in the code."""
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-# .env sits at the repo root (one level above backend/)
+# .env is in the main project folder, one level above backend/
 ROOT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT_DIR / ".env")
 
@@ -29,8 +29,12 @@ if not 15 <= JWT_EXPIRE_MINUTES <= 30:
 COOKIE_NAME = "token"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
-# Read from env, NOT gethostbyname() (that returns 127.0.1.1 on Ubuntu).
+# Read from .env, because gethostbyname() gives 127.0.1.1 on Ubuntu
 SERVER_IP = os.getenv("SERVER_IP", "127.0.0.1")
+
+# IP of our Nginx machine (VM1). We only believe the X-Real-IP header if it comes from here,
+# because anyone can type a fake X-Real-IP header themselves. Empty on the laptop.
+TRUSTED_PROXY = os.getenv("TRUSTED_PROXY", "").strip()
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@vswitchgate.app")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")

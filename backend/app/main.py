@@ -1,7 +1,8 @@
-"""VSwitchGate control plane.
+"""Main FastAPI app.
 
-Run (from backend/):  uvicorn app.main:app --host 0.0.0.0 --port 8000
-Docs:                 http://127.0.0.1:8000/docs
+Run from the backend folder:
+    uvicorn app.main:app --host 0.0.0.0 --port 8000
+API docs page: http://127.0.0.1:8000/docs
 """
 import logging
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from .database import Base, engine
-from .deps import JWTCookieMiddleware
+from .deps import AccessLogMiddleware, JWTCookieMiddleware
 from .responses import install_error_handlers
 from .routers import access_requests, admin, auth, logs, permissions, ports, switch, system, vlans
 
@@ -34,6 +35,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(JWTCookieMiddleware)
+app.add_middleware(AccessLogMiddleware)
 install_error_handlers(app)
 
 API = "/api/v1"

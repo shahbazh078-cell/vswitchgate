@@ -7,3 +7,6 @@ bcrypt>=4.1
 cryptography>=42
 python-dotenv>=1.0
 pydantic[email]>=2.7
+# gunicorn only runs on Linux, so Windows skips these two
+gunicorn>=22; sys_platform != "win32"
+uvicorn-worker>=0.2; sys_platform != "win32"

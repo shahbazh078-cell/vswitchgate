@@ -1,11 +1,11 @@
-"""Access-request workflow: default deny -> request -> owner/admin approves -> ACL row + encrypted key.
+"""Access requests: a user asks to use a port, and the owner or admin approves or rejects it.
 
-Approval is ONE atomic transaction:
-  1. lock the request row (SELECT ... FOR UPDATE) so two approvers cannot both approve it
-  2. re-check the request against the port's CURRENT config
-  3. insert the ACL row with a fresh Fernet-encrypted port access key
-  4. mark the request APPROVED
-If any step fails, nothing is written.
+Approving is done in one transaction:
+  1. lock the request row, so two people can't approve it at the same time
+  2. check that the request still fits the port
+  3. save the permission with a new encrypted port key
+  4. mark the request as APPROVED
+If any step fails, nothing is saved.
 """
 from datetime import datetime, timezone
 from typing import Literal
@@ -27,7 +27,8 @@ router = APIRouter(prefix="/access-requests", tags=["access requests"])
 
 
 def check_against_port(request_type: str, vlans: list[int], port: SwitchPort) -> list[int]:
-    """Raise 400 if the request does not fit the port as configured right now. Returns the VLANs to grant."""
+    """Checks that the request fits the port's current settings (400 if not).
+    Returns the VLANs to give."""
     if port.shutdown:
         raise ApiError(400, f"Port {port.port_number} is administratively shut down", "PORT_SHUTDOWN")
     if request_type in ("ACCESS", "TRUNK") and port.mode != request_type:
@@ -47,7 +48,8 @@ def check_against_port(request_type: str, vlans: list[int], port: SwitchPort) ->
 
 
 def _issue_grant(db: Session, req: AccessRequest, port: SwitchPort, decided_by: User, note: str | None):
-    """Steps 2-4 of the approval transaction. Caller owns the transaction."""
+    """Saves the permission and port key and marks the request approved.
+    Must be called inside a transaction."""
     grant_vlans = check_against_port(req.request_type, req.requested_vlans, port)
 
     already = db.scalar(select(PortPermission).where(
@@ -101,7 +103,7 @@ def create_request(body: AccessRequestIn, user: User = Depends(get_current_user)
             db.add(req)
             db.flush()
             permission = None
-            # Owners and admins do not need anyone's approval: self-service grant, same transaction.
+            # If you own the port (or you are admin), no approval is needed, so approve it now
             if can_manage_port(user, port):
                 permission = _issue_grant(db, req, port, user, "auto-approved: requester manages this port")
     except IntegrityError:

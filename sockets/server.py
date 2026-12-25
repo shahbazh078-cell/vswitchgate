@@ -1,24 +1,20 @@
-"""VSwitchGate data plane: a TCP server on port 9000 that is also a virtual switch.
+"""Our socket server on port 9000. It also works as the virtual switch.
 
-Phase 1 behaviour (the 4 socket tests)
-    A client connects and sends any line  ->  the server prints the client's IP:port and
-    replies LOCAL or REMOTE, then closes.
-        LOCAL  = client IP is 127.0.0.1 or one of this PC's own IPs
-        REMOTE = any other IP
+Phase 1 test:
+    A client connects and sends one line. The server prints the client's IP and port
+    and replies LOCAL or REMOTE.
+    LOCAL = client IP is 127.0.0.1 or one of this PC's own IPs. REMOTE = anything else.
 
-Switch behaviour (a client sends "ATTACH <port access key>" as its first line)
-    The key is checked with the FastAPI control plane. If approved, the connection becomes a
-    host plugged into that switch port, and from then on it exchanges JSON frames:
-        ACCESS port  - untagged frames, one VLAN
-        TRUNK  port  - every frame carries a VLAN tag that must be in the allowed list
-        same VLAN    - Layer 2: delivered by MAC/port table lookup
-        other VLAN   - Layer 3: only through the destination port's gateway, only if the
-                       sender holds GATEWAY permission (or owns that port / is admin); TTL - 1
-        anything else is DROPPED and logged to PostgreSQL through the API.
+Switch mode:
+    If the first line is "ATTACH <port key>", the server checks the key with the API.
+    If the key is valid, the client becomes a host on that switch port and can send frames:
+      - same VLAN: sent straight to the other host (layer 2)
+      - other VLAN: only through the gateway, and only with GATEWAY permission (layer 3)
+      - anything else is dropped and logged
 
-Usage
-    python server.py --host 127.0.0.1      # tests 1 and 2
-    python server.py --host 0.0.0.0        # tests 3 and 4, and the two-laptop switch demo
+How to run:
+    python server.py --host 127.0.0.1    (tests 1 and 2)
+    python server.py --host 0.0.0.0      (tests 3 and 4)
 """
 import argparse
 import ipaddress
@@ -53,9 +49,7 @@ def gateway_mac(vlan_id: int) -> str:
     return f"02:56:47:ff:{vlan_id >> 8:02x}:{vlan_id & 0xFF:02x}"
 
 
-# ----------------------------------------------------------------------------------------------
-# Control plane client (FastAPI over HTTP, standard library only)
-# ----------------------------------------------------------------------------------------------
+# Talking to the FastAPI backend over HTTP
 class ControlPlane:
     def __init__(self, base_url: str, secret: str | None):
         self.base = base_url.rstrip("/") + "/api/v1/switch"
@@ -83,6 +77,9 @@ class ControlPlane:
 
     def topology(self) -> dict:
         return self._call("GET", "/topology")
+
+    def send_status(self, sessions: list[dict]) -> None:
+        self._call("PUT", "/status", {"sessions": sessions})
 
     def authorize(self, key: str) -> dict:
         return self._call("POST", "/authorize", {"port_key": key})
@@ -118,9 +115,7 @@ class ControlPlane:
                 time.sleep(4)
 
 
-# ----------------------------------------------------------------------------------------------
-# One host plugged into one switch port
-# ----------------------------------------------------------------------------------------------
+# One connected host on one switch port
 class HostSession:
     def __init__(self, sock: socket.socket, addr: tuple, locality: str, key: str, auth: dict):
         self.sock = sock
@@ -153,9 +148,7 @@ class HostSession:
         return f"port {self.port_number} ({self.mode} {self.vlans}) {self.user['email']}"
 
 
-# ----------------------------------------------------------------------------------------------
 # The switch
-# ----------------------------------------------------------------------------------------------
 class VirtualSwitch:
     def __init__(self, cp: ControlPlane):
         self.cp = cp
@@ -164,7 +157,7 @@ class VirtualSwitch:
         self.by_mac: dict[str, HostSession] = {}
         self.vlans: dict[int, dict] = {}            # vlan_id -> {subnet(ip_network), gateway_ip, ...}
 
-    # ---------- topology ----------
+    # Topology
     def refresh_topology(self) -> None:
         topo = self.cp.topology()
         vlans = {}
@@ -176,7 +169,7 @@ class VirtualSwitch:
                 self.assign_ips(s)
 
     def assign_ips(self, s: HostSession) -> None:
-        """Host address per VLAN = .100 + port number (e.g. port 1 on 10.10.10.0/24 -> 10.10.10.101)."""
+        """Each host gets .100 + its port number in every VLAN it has (port 1 in VLAN 10 = 10.10.10.101)."""
         s.ips = {}
         for vid in s.vlans:
             v = self.vlans.get(vid)
@@ -202,7 +195,7 @@ class VirtualSwitch:
                 return vid
         return None
 
-    # ---------- attach / detach ----------
+    # Attach / detach
     def attach(self, s: HostSession) -> str | None:
         with self.lock:
             current = self.by_port.get(s.port_number)
@@ -232,7 +225,8 @@ class VirtualSwitch:
             pass
 
     def recheck_forever(self) -> None:
-        """Live ACL: revoked keys, rotated keys, shut-down ports and shrunk trunks take effect within seconds."""
+        """Every few seconds, check each connected host's key again.
+        If the key was removed or the port was shut down, kick the host off."""
         while True:
             time.sleep(RECHECK_SECONDS)
             try:
@@ -241,6 +235,14 @@ class VirtualSwitch:
                 continue
             with self.lock:
                 sessions = list(self.by_port.values())
+            try:
+                # tell the API who is plugged in, so the web page can show it
+                self.cp.send_status([
+                    {"port_number": s.port_number, "user_id": s.user["id"], "client_addr": s.client_addr,
+                     "locality": s.locality, "mac": s.mac} for s in sessions
+                ])
+            except ConnectionError:
+                continue
             for s in sessions:
                 try:
                     auth = self.cp.authorize(s.key)
@@ -254,7 +256,7 @@ class VirtualSwitch:
                         self.assign_ips(s)
                     s.send({"type": "info", "message": f"port VLANs changed to {s.vlans}", "ips": s.ips})
 
-    # ---------- forwarding ----------
+    # Forwarding
     def hosts_view(self, me: HostSession) -> list[dict]:
         with self.lock:
             return [
@@ -282,7 +284,7 @@ class VirtualSwitch:
             self.cp.log(action="DROPPED", reason=reason[:200], **base, **extra)
             return {"type": "result", "seq": seq, "status": "DROPPED", "reason": reason}
 
-        # 1. ingress VLAN classification
+        # 1. find out which VLAN this frame belongs to
         try:
             tag = None if tag in (None, "") else int(tag)
         except (TypeError, ValueError):
@@ -315,7 +317,7 @@ class VirtualSwitch:
                  "payload": payload, "from_user": s.user["name"]}
 
         with self.lock:
-            # 2a. broadcast: flood within the VLAN only
+            # 2a. broadcast: send to everyone in the same VLAN
             if dst in ("broadcast", BROADCAST):
                 targets = [d for d in self.by_port.values() if d is not s and in_vlan in d.vlans]
                 for d in targets:
@@ -325,7 +327,7 @@ class VirtualSwitch:
                             dst_vlan=in_vlan, **base)
                 return {"type": "result", "seq": seq, "status": "FLOODED", "receivers": len(targets)}
 
-            # 2b. destination by MAC -> pure Layer 2
+            # 2b. destination is a MAC address, so layer 2 only
             if MAC_RE.match(dst):
                 d = self.by_mac.get(dst)
                 if d is None:
@@ -338,7 +340,7 @@ class VirtualSwitch:
                                 dst_mac=dst, dst_port=d.port_number)
                 return self._forward_l2(s, d, in_vlan, frame, base, seq)
 
-            # 2c. destination by IP
+            # 2c. destination is an IP address
             dst_vlan = self.vlan_for_ip(dst)
             if dst_vlan is None:
                 return drop(f"ERR_NO_ROUTE: {dst or '(empty)'} is not a MAC or an address in any VLAN", dst_ip=dst or None)
@@ -361,7 +363,7 @@ class VirtualSwitch:
             if dst_vlan == in_vlan:
                 return self._forward_l2(s, d, in_vlan, {**frame, "dst_ip": dst}, base, seq)
 
-        # 3. different VLAN -> Layer 3 through the gateway (API call made outside the lock)
+        # 3. other VLAN, so it has to go through the gateway (layer 3)
         if ttl <= 1:
             return drop("ERR_TTL_EXPIRED: TTL would reach 0 at the gateway", dst_ip=dst, dst_vlan=dst_vlan)
         decision = self.cp.route_check(s.user["id"], in_vlan, dst_vlan, d.port_number)
@@ -387,9 +389,7 @@ class VirtualSwitch:
                 "to_port": d.port_number, "path": f"L2 VLAN {vlan}"}
 
 
-# ----------------------------------------------------------------------------------------------
-# TCP server
-# ----------------------------------------------------------------------------------------------
+# The TCP server
 class Server:
     def __init__(self, host: str, port: int, server_ip: str | None, cp: ControlPlane):
         self.host, self.port = host, port
@@ -398,13 +398,15 @@ class Server:
         self.switch = VirtualSwitch(cp)
 
     def locality(self, ip: str) -> str:
+        # LOCAL if the client's IP is one of this PC's own IPs, otherwise REMOTE
         return "LOCAL" if ip in self.local_ips else "REMOTE"
 
     def serve_forever(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)      # the LISTENING socket
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # bind() picks where we listen: 127.0.0.1 = only this PC, 0.0.0.0 = every network card
         listener.bind((self.host, self.port))
-        listener.listen(16)
+        listener.listen(16)                # up to 16 clients can wait in the queue
         listener.settimeout(1.0)          # lets Ctrl+C work on Windows while waiting in accept()
         print(f"[{now()}] server.py listening on {self.host}:{self.port}")
         print(f"           this PC's addresses (=> LOCAL): {', '.join(sorted(self.local_ips))}")
@@ -429,6 +431,7 @@ class Server:
                     conn, addr = listener.accept()    # returns a NEW connected socket per client
                 except socket.timeout:
                     continue
+                # each client gets its own thread, so many clients can connect at once
                 threading.Thread(target=self.handle, args=(conn, addr), daemon=True).start()
         except KeyboardInterrupt:
             print("\nshutting down")
@@ -444,7 +447,7 @@ class Server:
         reader = LineReader(conn)
         try:
             conn.settimeout(30)
-            first = reader.readline()
+            first = reader.readline()        # the first line tells us what the client wants
             if first is None:
                 return
             if first.startswith("ATTACH "):
@@ -452,6 +455,7 @@ class Server:
                 return
             reply = (f"{where} | client {ip}:{cport} | server {local_ip}:{local_port} | "
                      f"you said: {first[:200]}")
+            # normal Phase 1 test: reply LOCAL or REMOTE and close
             conn.sendall((reply + "\n").encode())
             print(f"[{now()}]     message: {first[:200]!r} -> replied {where}")
         except (OSError, ValueError) as e:

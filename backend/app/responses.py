@@ -1,7 +1,7 @@
-"""One JSON envelope for every response.
+"""Every response uses the same JSON format.
 
-Success: {"success": true,  "data": {...},  "error": null}
-Failure: {"success": false, "data": null,   "error": {"code": "...", "message": "...", "details": ...}}
+Success: {"success": true,  "data": {...}, "error": null}
+Error:   {"success": false, "data": null,  "error": {"code": ..., "message": ..., "details": ...}}
 """
 import logging
 
@@ -50,7 +50,7 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _api_error(_: Request, exc: ApiError):
         return fail(exc.status_code, exc.code, exc.message, exc.details)
 
-    # FastAPI's default for bad input is 422; the project requires 400.
+    # FastAPI gives 422 for bad input by default, the manual wants 400
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError):
         details = [

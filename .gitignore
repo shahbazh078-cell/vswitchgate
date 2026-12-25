@@ -19,3 +19,8 @@ Thumbs.db
 # Frontend (Phase 2)
 node_modules/
 dist/
+*.jar
+
+# Vagrant
+.vagrant/
+*.tgz

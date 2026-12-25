@@ -1,20 +1,11 @@
-"""VSwitchGate client.
+"""Client for our socket server.
 
 Phase 1 test (connect, send one message, print the reply):
     python client.py 127.0.0.1
-    python client.py 192.168.1.10 --message "hello from partner"
+    python client.py 192.168.1.11 --message "hello"
 
-Plug into a switch port with an approved port access key:
-    python client.py 192.168.1.10 --attach vsg_xxxxxxxx
-
-Commands once attached (type 'help'):
-    hosts                          who is plugged in, their VLANs / MACs / IPs
-    send <dst> <text>              dst = MAC, IP, or 'broadcast'  (access port: untagged)
-    send -v <vlan> <dst> <text>    trunk port: tag the frame with a VLAN
-    ping                           ping your own gateway
-    ttl <n>                        TTL for the next frames (default 64)
-    info                           your port, VLANs, MAC, IPs, gateways
-    quit
+Connect to a switch port with a port key:
+    python client.py 192.168.1.11 --attach vsg_xxxxxxxx
 """
 import argparse
 import json
@@ -25,20 +16,33 @@ import threading
 
 from common import DEFAULT_PORT, LineReader, send_json
 
+HELP = """
+    hosts                          show who is connected (port, VLANs, MAC, IPs)
+    send <dst> <text>              dst can be a MAC, an IP, or 'broadcast'
+    send -v <vlan> <dst> <text>    on a trunk port, say which VLAN the frame is for
+    ping                           ping your own gateway
+    ttl <n>                        set the TTL for the next frames (default 64)
+    info                           show your port, VLANs, MAC, IPs and gateways
+    quit
+"""
+
 
 def basic(server_ip: str, port: int, message: str) -> None:
+    # make a TCP socket (AF_INET = IPv4, SOCK_STREAM = TCP)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(10)
     try:
-        sock.connect((server_ip, port))                     # TCP 3-way handshake happens here
+        sock.connect((server_ip, port))                     # the TCP 3-way handshake happens here
     except ConnectionRefusedError:
         print(f"Connection refused: nothing is listening on {server_ip}:{port}")
         sys.exit(1)
     except (socket.timeout, OSError) as e:
         print(f"Could not connect to {server_ip}:{port}: {e}  (firewall blocking port {port}?)")
         sys.exit(1)
+    # our own IP and the port Windows picked for us
     me = sock.getsockname()
     print(f"Connected. local {me[0]}:{me[1]} -> server {server_ip}:{port}")
+    # send one line, then wait for the server's reply line
     sock.sendall((message + "\n").encode())
     reply = LineReader(sock).readline()
     print(f"Server replied: {reply}")
@@ -118,7 +122,7 @@ class SwitchHost:
                 if cmd in ("quit", "exit"):
                     break
                 elif cmd == "help":
-                    print(__doc__.split("Commands once attached (type 'help'):")[1])
+                    print(HELP)
                 elif cmd == "hosts":
                     send_json(self.sock, {"type": "hosts"})
                 elif cmd == "info":

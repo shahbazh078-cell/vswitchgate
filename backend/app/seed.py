@@ -1,8 +1,9 @@
-"""Create tables, the first admin (from .env) and a starter switch layout.
+"""Fills the database with starting data: the tables, the first admin from .env, 4 VLANs and 8 ports.
 
-Run from backend/:   python -m app.seed
+Run from the backend folder:
+    python -m app.seed
 
-Safe to run again: existing rows are left alone.
+It is safe to run again, it skips anything that already exists.
 """
 from sqlalchemy import select
 

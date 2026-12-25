@@ -1,10 +1,12 @@
-"""Virtual switch ports.
+"""Switch port routes.
 
-GET     everyone logged in (you must see ports to ask for access)
-POST    admin only (create a port and assign its owner)
-PATCH   port owner or admin (owner change: admin only)
+GET     any logged in user
+POST    admin only
+PATCH   port owner or admin (only admin can change the owner)
 DELETE  admin only
 """
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import can_manage_port, get_current_user, require_admin
-from ..models import PortPermission, SwitchPort, User, Vlan
+from ..models import PortPermission, PortSession, SwitchPort, User, Vlan
 from ..responses import ApiError, ok
 from ..schemas import PortCreate, PortPatch
 from ..serializers import permission_out, port_out
@@ -50,9 +52,17 @@ def list_ports(user: User = Depends(get_current_user), db: Session = Depends(get
     grants: dict[int, list[str]] = {}
     for perm in mine:
         grants.setdefault(perm.port_id, []).append(perm.permission_type)
+    # server.py reports every 5 seconds. If it has been quiet for 15, it is not running any more.
+    fresh = datetime.now(timezone.utc) - timedelta(seconds=15)
+    live = {s.port_number: s for s in db.scalars(select(PortSession).where(PortSession.last_seen > fresh))}
     out = []
     for p in ports:
         item = port_out(p)
+        host = live.get(p.port_number)
+        item["connected"] = None if host is None else {
+            "user": host.user.name if host.user else None, "mac": host.mac,
+            "locality": host.locality, "client_addr": host.client_addr,
+        }
         item["my_grants"] = grants.get(p.id, [])
         item["i_own_it"] = p.owner_id == user.id
         out.append(item)
@@ -131,7 +141,7 @@ def delete_port(port_id: int, _=Depends(require_admin), db: Session = Depends(ge
 
 @router.get("/{port_id}/acl")
 def port_acl(port_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """The access-control list of one port (owner/admin)."""
+    """Shows who has access to this port (owner or admin only)."""
     port = get_port(db, port_id)
     if not can_manage_port(user, port):
         raise ApiError(403, "Only this port's owner or an admin can view its ACL")

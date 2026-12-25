@@ -1,0 +1,14 @@
+[Unit]
+Description=VSwitchGate virtual switch (server.py on port 9000)
+After=vswitchgate-api.service
+StartLimitIntervalSec=0
+
+[Service]
+User=vsgapp
+WorkingDirectory=/opt/vswitchgate/sockets
+ExecStart=/usr/bin/python3 -u server.py --host 192.168.30.20
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

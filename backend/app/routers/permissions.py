@@ -1,4 +1,4 @@
-"""The port ACL from the grantee's side: list my grants, reveal my key, rotate it, revoke."""
+"""A user's permissions: list them, see the port key, change the key, or remove it."""
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -39,7 +39,7 @@ def list_permissions(
 
 @router.get("/{perm_id}/key")
 def reveal_key(perm_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Decrypts the port access key. ONLY the key holder may do this - not the owner, not the admin."""
+    """Shows the decrypted port key. Only the person the key belongs to can see it, not even the admin."""
     perm = _load(db, perm_id)
     if perm.user_id != user.id:
         raise ApiError(403, "Only the key holder can view this key")
@@ -59,7 +59,7 @@ def reveal_key(perm_id: int, user: User = Depends(get_current_user), db: Session
 
 @router.post("/{perm_id}/rotate-key")
 def rotate_key(perm_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Old key stops working at once (any session using it is kicked by server.py's re-check)."""
+    """Makes a new key. The old one stops working, and server.py kicks anyone still using it."""
     with atomic(db):
         perm = _load(db, perm_id, lock=True)
         if perm.user_id != user.id and not can_manage_port(user, perm.port):

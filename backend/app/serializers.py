@@ -1,4 +1,4 @@
-"""ORM row -> JSON dict. Sensitive fields are decrypted here only for callers allowed to see them."""
+"""Turns database rows into JSON. Encrypted fields are decrypted here, only for users allowed to see them."""
 from .models import AccessRequest, PacketLog, PortPermission, SwitchPort, User, Vlan
 from .security import decrypt
 
@@ -60,7 +60,7 @@ def request_out(r: AccessRequest) -> dict:
 
 
 def permission_out(p: PortPermission) -> dict:
-    """Never includes the key itself - see GET /permissions/{id}/key."""
+    """The key itself is never sent here. Use GET /permissions/{id}/key for that."""
     return {
         "id": p.id,
         "port": {"id": p.port.id, "port_number": p.port.port_number, "name": p.port.name, "mode": p.port.mode},

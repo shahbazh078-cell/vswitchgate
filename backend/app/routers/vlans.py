@@ -1,4 +1,4 @@
-"""VLANs and their gateways. Everyone logged in can read; only admin can change."""
+"""VLAN routes. Any logged in user can read them, only the admin can change them."""
 import ipaddress
 
 from fastapi import APIRouter, Depends
